@@ -13,7 +13,7 @@ from src.enums import Role
 from src.errors import configure_errors
 from src.middleware import limit_body, request_context
 from src.models import audit
-from src.routes import auth, datasets, reviews, runs
+from src.routes import auth, blind, datasets, reviews, runs
 from src.security import require
 
 
@@ -39,7 +39,7 @@ app = FastAPI(title=contract.TITLE, description=contract.WORKFLOW, version="1.0.
 configure_errors(app)
 app.middleware("http")(limit_body)
 app.middleware("http")(request_context)
-for router in (auth.router, datasets.router, runs.router, reviews.router):
+for router in (auth.router, datasets.router, runs.router, reviews.router, blind.router):
     app.include_router(router, prefix="/api")
 
 
@@ -60,6 +60,14 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE, "handoff_route": "/api/runs/{run_id}/release/stand-repair-priority",
+        "left_bias_correction": {
+            "blind_sets_route": "/api/blind-sets",
+            "ticket_return_route": "/api/blind-tickets/{ticket_id}/return",
+            "current_ranking_route": "/api/bias-rankings/current",
+            "sign_route": "/api/bias-rankings",
+            "gate": f"sign-off requires corrected holdout_pair_log_loss <= {decision.RULE['threshold']} "
+                    "and below the original error",
+        },
     }
 
 

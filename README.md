@@ -55,6 +55,20 @@ Bradley–Terry 用两个谱架的系数差经 Logistic 链接得到先修概率
 
 设备管理员审批后以当班维修位数 `capacity` 获取清单。各声部内部按模型优先级和排练临近程度排序，按声部轮流放出工单，避免单个声部占满席位。容量为五时，若各声部有货，前四席应覆盖四声部；零席仍回传待修和待复比编号。
 
+## 换边盲票与左偏修正
+
+志愿者可能惯挑左边。为估计并修正这一位置偏差，分析员可对同一对谱架向同一名志愿者发出两张左右互换的盲票（一套），集齐两张才能估计左偏。
+
+1. `POST /api/blind-sets` 以 `dataset_id`、`left_stand`、`right_stand`、`volunteer` 和可选 `expires_in_minutes`（默认 1440）发套。该对必须出现在批次观测中；原留出对不发盲票，请求会返回 `holdout_pair_exempt`。同一对同时只允许一套未交齐的票。
+2. `POST /api/blind-tickets/{ticket_id}/return` 以 `left_first` 记录志愿者的取舍。重复提交相同结果幂等返回；晚于截止时间的原票照常记录并标记 `late`，仍可补齐原套。
+3. 半套过期（至少一张未回且已过截止时间）时，`POST /api/blind-sets/{set_id}/reissue` 可换人补发一整套，新套通过 `supersedes` 记录 lineage，原套保持开放。
+4. 同一对的两套并发交齐时，先收齐的一套入模（`in_model`），另一套留档（`archived`），留档套不参与左偏估计。
+5. `GET /api/bias-rankings/current?dataset_id=` 读取未签发的修正排序。草稿不落库，另一对新成套票入账后，下次读取即按当前入账套票重算。左偏估计为入模套票的左选率，经 logit 变换作为拟合偏移。
+6. 审核员 `POST /api/bias-rankings` 签发修正排序。修正前后都用原留出对复验：仅当修正后 `holdout_pair_log_loss` 仍 ≤ 0.66 且低于修正前误差时才签发，否则返回 `correction_not_earned`。
+7. 已签发的排序快照保存修正排序、左偏估计、前后误差及所用原票。`GET /api/bias-rankings?dataset_id=` 列出签发记录，`GET /api/bias-rankings/{ranking_id}` 回读原票和误差，不受后续入账影响。
+
+`GET /api/blind-sets?dataset_id=` 查看各套状态与票明细。发套、补发、回票由 analyst 操作，签发由 reviewer 操作，读取不限角色。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
@@ -73,7 +87,7 @@ Bradley–Terry 用两个谱架的系数差经 Logistic 链接得到先修概率
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、复核门槛和样本；`domain/bias.py` 负责换边盲票规则与左偏修正。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。

@@ -30,13 +30,17 @@ def read_profiles(rows):
     return profiles
 
 
-def fit(positions, observed, stand_count, shrinkage):
+def pair_key(left_stand, right_stand):
+    return " ".join(sorted((left_stand, right_stand)))
+
+
+def fit(positions, observed, stand_count, shrinkage, offset=0.0):
     if len(set(observed)) != 2:
         raise ValueError("Both left-first and right-first decisions are required in the fit.")
     left, right = positions.T
 
     def objective(scores):
-        margin = scores[left] - scores[right]
+        margin = scores[left] - scores[right] + offset
         cost = np.sum(np.logaddexp(0.0, margin) - observed * margin)
         residual = expit(margin) - observed
         gradient = shrinkage * scores
@@ -66,13 +70,13 @@ def check_connected(pairs, stands):
         raise ValueError("The compared stands must form a connected ranking graph.")
 
 
-def evaluate(rows, params):
+def prepare(rows):
     rows = sorted(rows, key=lambda row: row["id"])
     profiles = read_profiles(rows)
     stands = sorted(profiles)
-    index = {stand: offset for offset, stand in enumerate(stands)}
+    index = {stand: position for position, stand in enumerate(stands)}
     pairs = [(r["left_stand"], r["right_stand"]) for r in rows]
-    groups = [" ".join(sorted(pair)) for pair in pairs]
+    groups = [pair_key(left, right) for left, right in pairs]
     if len(set(groups)) < 12:
         raise ValueError("Record at least twelve distinct unordered comparison pairs.")
     positions = np.asarray([(index[left], index[right]) for left, right in pairs])
@@ -88,11 +92,28 @@ def evaluate(rows, params):
             break
     else:
         raise ValueError("Each stand needs enough distinct partners for a connected pair holdout.")
+    return {
+        "profiles": profiles, "stands": stands, "pairs": pairs, "groups": groups,
+        "positions": positions, "observed": observed, "train": train, "holdout": holdout,
+    }
 
-    holdout_coefficients = fit(positions[train], observed[train], len(stands), params.shrinkage)
+
+def holdout_pairs(rows):
+    """Unordered pairs kept out of training; these never receive blind tickets."""
+    ctx = prepare(rows)
+    return {ctx["groups"][pos] for pos in ctx["holdout"]}
+
+
+def evaluate(rows, params, offset=0.0):
+    ctx = prepare(rows)
+    profiles, stands, pairs, groups = ctx["profiles"], ctx["stands"], ctx["pairs"], ctx["groups"]
+    positions, observed = ctx["positions"], ctx["observed"]
+    train, holdout = ctx["train"], ctx["holdout"]
+
+    holdout_coefficients = fit(positions[train], observed[train], len(stands), params.shrinkage, offset)
     left, right = positions[holdout].T
-    holdout_prob = expit(holdout_coefficients[left] - holdout_coefficients[right])
-    coefficients = fit(positions, observed, len(stands), params.shrinkage)
+    holdout_prob = expit(holdout_coefficients[left] - holdout_coefficients[right] + offset)
+    coefficients = fit(positions, observed, len(stands), params.shrinkage, offset)
     partners = defaultdict(set)
     for left, right in pairs:
         partners[left].add(right)
